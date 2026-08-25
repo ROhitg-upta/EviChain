@@ -35,7 +35,7 @@ type AuditEvent = {
 };
 
 
-const { user, loading, signOut, canEdit } = useAuth();
+// const { user, loading, signOut, canEdit } = useAuth();
 
 const STORAGE_KEY = "evichain-prototype-v1";
 
@@ -190,6 +190,7 @@ export default function Home() {
   const [registerFile, setRegisterFile] = useState<File | null>(null);
   const [verifyFile, setVerifyFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  
   const [demoMode, setDemoMode] = useState(false);
   const [demoStep, setDemoStep] = useState(0);
 
