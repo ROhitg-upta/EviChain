@@ -1,117 +1,25 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
-type Status = "Verified" | "Pending" | "Flagged";
-type CaseStatus = "Active" | "Review" | "Closed";
+import { Breadcrumbs } from "@/components/layout/breadcrumbs";
+import { useHydrationEffect } from "@/hooks/use-hydration-effect";
+import { initialCases, initialEvidence } from "@/lib/constants";
+import { readCases, readEvidence, writeCases } from "@/lib/storage";
+import {
+  currentTime,
+  downloadJson,
+  formatDate,
+  shortHash as fullShortHash,
+} from "@/lib/utils";
+import type { CaseRecord, CaseStatus, Evidence } from "@/types/evidence";
 
-type Evidence = {
-  id: string;
-  name: string;
-  type: string;
-  owner: string;
-  status: Status;
-  hash: string;
-  size: string;
-  registeredAt: string;
-};
-
-type CaseRecord = {
-  id: string;
-  title: string;
-  description: string;
-  status: CaseStatus;
-  priority: "High" | "Medium" | "Low";
-  createdAt: string;
-  updatedAt: string;
-  lead: string;
-  evidenceIds: string[];
-};
-
-const STORAGE_KEY = "evichain-prototype-v1";
-const CASES_KEY = "evichain-cases-v1";
-
-const defaultEvidence: Evidence[] = [
-  {
-    id: "EV-2048",
-    name: "incident-video-042.mp4",
-    type: "Video",
-    owner: "Digital Forensics",
-    status: "Verified",
-    hash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    size: "284 MB",
-    registeredAt: "2026-08-25T09:14:00.000Z",
-  },
-  {
-    id: "EV-2047",
-    name: "system-logs.zip",
-    type: "Archive",
-    owner: "Security Operations",
-    status: "Pending",
-    hash: "60303ae22b9988610f0d7c0e8f7a5bb7c9e2af3b7f3f67c7aa7b2d7c4a10c1de",
-    size: "18.4 MB",
-    registeredAt: "2026-08-24T16:40:00.000Z",
-  },
-  {
-    id: "EV-2046",
-    name: "device-image.dd",
-    type: "Disk image",
-    owner: "Digital Forensics",
-    status: "Flagged",
-    hash: "1aa8c2e1d4f7b9a20f3c8e6d2b1a4c7e8f5d0c3b6a9e2f1d4c7b8a0e5f2d9c1",
-    size: "1.2 TB",
-    registeredAt: "2026-08-24T11:08:00.000Z",
-  },
-];
-
-const defaultCases: CaseRecord[] = [
-  {
-    id: "CASE-2026-014",
-    title: "Unauthorized access investigation",
-    description:
-      "Review of endpoint activity and recorded footage related to a suspected unauthorized access event.",
-    status: "Active",
-    priority: "High",
-    createdAt: "2026-08-22T08:30:00.000Z",
-    updatedAt: "2026-08-25T09:32:00.000Z",
-    lead: "A. Sharma",
-    evidenceIds: ["EV-2048", "EV-2047", "EV-2046"],
-  },
-  {
-    id: "CASE-2026-013",
-    title: "Vendor credential review",
-    description:
-      "Evidence package relating to third-party credential use and access policy compliance.",
-    status: "Review",
-    priority: "Medium",
-    createdAt: "2026-08-18T11:15:00.000Z",
-    updatedAt: "2026-08-23T14:20:00.000Z",
-    lead: "R. Gupta",
-    evidenceIds: [],
-  },
-  {
-    id: "CASE-2026-009",
-    title: "Archived policy dispute",
-    description:
-      "Closed evidence review concerning a previous access-control policy dispute.",
-    status: "Closed",
-    priority: "Low",
-    createdAt: "2026-07-12T10:00:00.000Z",
-    updatedAt: "2026-08-01T16:00:00.000Z",
-    lead: "N. Verma",
-    evidenceIds: [],
-  },
-];
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
+const defaultEvidence: Evidence[] = initialEvidence;
+const defaultCases: CaseRecord[] = initialCases;
 
 function shortHash(hash: string) {
-  return `${hash.slice(0, 12)}…${hash.slice(-8)}`;
+  return fullShortHash(hash, 12, 8);
 }
 
 export default function CasePage() {
@@ -124,50 +32,21 @@ export default function CasePage() {
   const [filter, setFilter] = useState<"All" | CaseStatus>("All");
   const [notice, setNotice] = useState("Case intelligence workspace ready");
 
-  useEffect(() => {
-    const storedEvidence = window.localStorage.getItem(STORAGE_KEY);
-    const storedCases = window.localStorage.getItem(CASES_KEY);
+  useHydrationEffect(() => {
+    const storedEvidence = readEvidence();
+    const storedCases = readCases();
 
-    if (storedEvidence) {
-      try {
-        const parsed = JSON.parse(storedEvidence) as {
-          evidence?: Evidence[];
-        };
-
-        if (parsed.evidence?.length) {
-          setEvidence(
-            parsed.evidence.map((item) => ({
-              id: item.id,
-              name: item.name,
-              type: item.type,
-              owner: item.owner,
-              status: item.status,
-              hash: item.hash,
-              size: item.size,
-              registeredAt: item.registeredAt,
-            })),
-          );
-        }
-      } catch {
-        window.localStorage.removeItem(STORAGE_KEY);
-      }
+    if (storedEvidence.length) {
+      setEvidence(storedEvidence);
     }
 
-    if (storedCases) {
-      try {
-        const parsed = JSON.parse(storedCases) as CaseRecord[];
-
-        if (parsed.length) {
-          setCaseRecords(parsed);
-        }
-      } catch {
-        window.localStorage.removeItem(CASES_KEY);
-      }
+    if (storedCases?.length) {
+      setCaseRecords(storedCases);
     }
-  }, []);
+  });
 
   useEffect(() => {
-    window.localStorage.setItem(CASES_KEY, JSON.stringify(caseRecords));
+    writeCases(caseRecords);
   }, [caseRecords]);
 
   const visibleCases = useMemo(() => {
@@ -231,7 +110,7 @@ export default function CasePage() {
           ? {
               ...item,
               evidenceIds: [...item.evidenceIds, selectedEvidenceId],
-              updatedAt: new Date().toISOString(),
+              updatedAt: currentTime(),
             }
           : item,
       ),
@@ -252,7 +131,7 @@ export default function CasePage() {
               evidenceIds: item.evidenceIds.filter(
                 (id) => id !== evidenceId,
               ),
-              updatedAt: new Date().toISOString(),
+              updatedAt: currentTime(),
             }
           : item,
       ),
@@ -262,9 +141,9 @@ export default function CasePage() {
   }
 
   function exportPack() {
-    const payload = {
+    downloadJson(`${selectedCase.id.toLowerCase()}-evidence-pack.json`, {
       product: "EviChain",
-      generatedAt: new Date().toISOString(),
+      generatedAt: currentTime(),
       case: selectedCase,
       evidence: linkedEvidence,
       integrity: {
@@ -273,44 +152,40 @@ export default function CasePage() {
         pending: pendingCount,
         flagged: flaggedCount,
       },
-    };
-
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
     });
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = `${selectedCase.id.toLowerCase()}-evidence-pack.json`;
-    link.click();
-
-    URL.revokeObjectURL(url);
     setNotice("Evidence pack generated.");
   }
 
   return (
-    <main className="case-shell">
+    <>
+      <Breadcrumbs
+        items={[
+          { href: "/", label: "EviChain" },
+          { href: "/dashboard", label: "Control center" },
+          { label: "Case intelligence" },
+        ]}
+      />
+
+      <main className="case-shell">
       <header className="case-topbar">
-        <a className="case-brand" href="/">
+        <Link className="case-brand" href="/dashboard">
           <span className="brand-mark">E</span>
           <span>
             <strong>EviChain</strong>
             <small>Case intelligence workspace</small>
           </span>
-        </a>
+        </Link>
 
         <nav className="case-nav">
-  <a href="/">Dashboard</a>
-  <a href="/verify">Verify portal</a>
-  <a href="/case">Case intelligence</a>
+          <Link href="/dashboard">Control center</Link>
+          <Link href="/verify">Verify portal</Link>
 
-  <span className="secure-status">
-    <span className="status-dot" />
-    Secure workspace
-  </span>
-</nav>
+          <span className="secure-status">
+            <span className="status-dot" />
+            Secure workspace
+          </span>
+        </nav>
       </header>
 
       <section className="case-hero">
@@ -557,6 +432,7 @@ export default function CasePage() {
         <span>● {notice}</span>
         <span>EviChain prototype · Case intelligence module</span>
       </footer>
-    </main>
+      </main>
+    </>
   );
 }
