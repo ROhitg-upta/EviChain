@@ -1,170 +1,38 @@
 "use client";
 
+import Link from "next/link";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { useAuth } from "./auth-context";
 
-type Status = "Verified" | "Pending" | "Flagged";
+import { Breadcrumbs } from "@/components/layout/breadcrumbs";
+import { useHydrationEffect } from "@/hooks/use-hydration-effect";
+import { useAuth } from "@/lib/auth-context";
+import {
+  EVIDENCE_OWNERS,
+  initialAudit,
+  initialEvidence,
+} from "@/lib/constants";
+import { readRegistry, writeRegistry } from "@/lib/storage";
+import {
+  calculateSha256,
+  currentTime,
+  downloadJson,
+  fileType,
+  formatDate,
+  formatFileSize,
+  isSha256,
+  shortHash,
+} from "@/lib/utils";
+import type {
+  AuditEvent,
+  CustodyEvent,
+  Evidence,
+  EvidenceStatus,
+} from "@/types/evidence";
 
+type Status = EvidenceStatus;
 
-type CustodyEvent = {
-  id: string;
-  action: string;
-  actor: string;
-  note: string;
-  timestamp: string;
-};
+const MAX_HASHABLE_BYTES = 2 * 1024 * 1024 * 1024;
 
-type Evidence = {
-  id: string;
-  name: string;
-  type: string;
-  owner: string;
-  status: Status;
-  hash: string;
-  size: string;
-  registeredAt: string;
-  custody: CustodyEvent[];
-};
-
-type AuditEvent = {
-  id: string;
-  action: string;
-  actor: string;
-  detail: string;
-  timestamp: string;
-};
-
-
-// const { user, loading, signOut, canEdit } = useAuth();
-
-const STORAGE_KEY = "evichain-prototype-v1";
-
-const initialEvidence: Evidence[] = [
-  {
-    id: "EV-2048",
-    name: "incident-video-042.mp4",
-    type: "Video",
-    owner: "Digital Forensics",
-    status: "Verified",
-    hash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    size: "284 MB",
-    registeredAt: "2026-08-25T09:14:00.000Z",
-    custody: [
-      {
-        id: "c1",
-        action: "Verified",
-        actor: "A. Sharma",
-        note: "SHA-256 matched registered fingerprint",
-        timestamp: "2026-08-25T09:32:00.000Z",
-      },
-      {
-        id: "c2",
-        action: "Transferred",
-        actor: "R. Gupta",
-        note: "Moved to secure review vault",
-        timestamp: "2026-08-25T09:21:00.000Z",
-      },
-      {
-        id: "c3",
-        action: "Registered",
-        actor: "A. Sharma",
-        note: "Original evidence registered",
-        timestamp: "2026-08-25T09:14:00.000Z",
-      },
-    ],
-  },
-  {
-    id: "EV-2047",
-    name: "system-logs.zip",
-    type: "Archive",
-    owner: "Security Operations",
-    status: "Pending",
-    hash: "60303ae22b9988610f0d7c0e8f7a5bb7c9e2af3b7f3f67c7aa7b2d7c4a10c1de",
-    size: "18.4 MB",
-    registeredAt: "2026-08-24T16:40:00.000Z",
-    custody: [
-      {
-        id: "c4",
-        action: "Registered",
-        actor: "N. Verma",
-        note: "Awaiting independent verification",
-        timestamp: "2026-08-24T16:40:00.000Z",
-      },
-    ],
-  },
-  {
-    id: "EV-2046",
-    name: "device-image.dd",
-    type: "Disk image",
-    owner: "Digital Forensics",
-    status: "Flagged",
-    hash: "1aa8c2e1d4f7b9a20f3c8e6d2b1a4c7e8f5d0c3b6a9e2f1d4c7b8a0e5f2d9c1",
-    size: "1.2 TB",
-    registeredAt: "2026-08-24T11:08:00.000Z",
-    custody: [
-      {
-        id: "c5",
-        action: "Flagged",
-        actor: "Integrity Bot",
-        note: "Observed hash differs from registered fingerprint",
-        timestamp: "2026-08-24T11:12:00.000Z",
-      },
-    ],
-  },
-];
-
-const initialAudit: AuditEvent[] = [
-  {
-    id: "a1",
-    action: "Evidence verified",
-    actor: "A. Sharma",
-    detail: "EV-2048 · SHA-256 match",
-    timestamp: "2026-08-25T09:32:00.000Z",
-  },
-  {
-    id: "a2",
-    action: "Custody transferred",
-    actor: "R. Gupta",
-    detail: "EV-2048 · Secure review vault",
-    timestamp: "2026-08-25T09:21:00.000Z",
-  },
-  {
-    id: "a3",
-    action: "Evidence registered",
-    actor: "N. Verma",
-    detail: "EV-2047 · system-logs.zip",
-    timestamp: "2026-08-24T16:40:00.000Z",
-  },
-];
-
-function currentTime() {
-  return new Date().toISOString();
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function shortHash(hash: string) {
-  return `${hash.slice(0, 14)}…${hash.slice(-10)}`;
-}
-
-function fileType(fileName: string) {
-  const extension = fileName.split(".").pop()?.toUpperCase();
-  return extension || "FILE";
-}
-
-async function calculateSha256(file: File) {
-  const buffer = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 const DEMO_STEP_LABELS: Record<number, string> = {
   1: "Review registered evidence",
@@ -175,7 +43,10 @@ const DEMO_STEP_LABELS: Record<number, string> = {
   6: "Export the audit ledger",
 };
 
-export default function Home() {
+export default function DashboardPage() {
+  const { user, canEdit } = useAuth();
+  const operator = user?.name ?? "Current operator";
+
   const [evidence, setEvidence] = useState<Evidence[]>(initialEvidence);
   const [audit, setAudit] = useState<AuditEvent[]>(initialAudit);
   const [selectedId, setSelectedId] = useState(initialEvidence[0].id);
@@ -190,38 +61,26 @@ export default function Home() {
   const [registerFile, setRegisterFile] = useState<File | null>(null);
   const [verifyFile, setVerifyFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  
+  const [progress, setProgress] = useState(0);
   const [demoMode, setDemoMode] = useState(false);
   const [demoStep, setDemoStep] = useState(0);
 
-   useEffect(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
+  useHydrationEffect(() => {
+    const parsed = readRegistry();
 
-    if (!saved) return;
+    if (!parsed) return;
 
-    try {
-      const parsed = JSON.parse(saved) as {
-        evidence?: Evidence[];
-        audit?: AuditEvent[];
-      };
-
-      if (parsed.evidence?.length) {
-        setEvidence(parsed.evidence);
-      }
-
-      if (parsed.audit?.length) {
-        setAudit(parsed.audit);
-      }
-    } catch {
-      window.localStorage.removeItem(STORAGE_KEY);
+    if (parsed.evidence?.length) {
+      setEvidence(parsed.evidence);
     }
-  }, []);
+
+    if (parsed.audit?.length) {
+      setAudit(parsed.audit);
+    }
+  });
 
   useEffect(() => {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ evidence, audit }),
-    );
+    writeRegistry({ evidence, audit });
   }, [evidence, audit]);
 
   const selected =
@@ -260,7 +119,7 @@ export default function Home() {
       {
         id: crypto.randomUUID(),
         action,
-        actor: "Current operator",
+        actor: operator,
         detail,
         timestamp: currentTime(),
       },
@@ -268,23 +127,67 @@ export default function Home() {
     ]);
   }
 
-  function handleRegisterFile(event: ChangeEvent<HTMLInputElement>) {
-    setRegisterFile(event.target.files?.[0] ?? null);
+  async function handleRegisterFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    setRegisterFile(file);
+
+    if (!file) return;
+
+    if (file.size > MAX_HASHABLE_BYTES) {
+      setNotice(
+        `${file.name} is ${formatFileSize(file.size)} — too large to hash in the browser. Paste the fingerprint instead.`,
+      );
+      return;
+    }
+
+    if (!registerName.trim()) {
+      setRegisterName(file.name);
+    }
+
+    setBusy(true);
+    setProgress(0);
+    setNotice(`Fingerprinting ${file.name}…`);
+
+    try {
+      const hash = await calculateSha256(file, setProgress);
+      setRegisterHash(hash);
+      setNotice("Fingerprint calculated from the attached file.");
+    } catch {
+      setNotice("Unable to read that file. Enter the fingerprint manually.");
+    } finally {
+      setBusy(false);
+      setProgress(0);
+    }
   }
 
   function handleVerifyFile(event: ChangeEvent<HTMLInputElement>) {
-    setVerifyFile(event.target.files?.[0] ?? null);
+    const file = event.target.files?.[0] ?? null;
+
+    if (file && file.size > MAX_HASHABLE_BYTES) {
+      setVerifyFile(null);
+      setNotice(
+        `${file.name} is ${formatFileSize(file.size)} — too large to hash in the browser.`,
+      );
+      return;
+    }
+
+    setVerifyFile(file);
   }
 
   function registerEvidence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (!canEdit) {
+      setNotice("Auditors have read-only access to the registry.");
+      return;
+    }
 
     if (!registerName.trim()) {
       setNotice("Enter an evidence name.");
       return;
     }
 
-    if (!/^[a-fA-F0-9]{64}$/.test(registerHash.trim())) {
+    if (!isSha256(registerHash)) {
       setNotice("Enter a valid 64-character SHA-256 hash.");
       return;
     }
@@ -298,15 +201,13 @@ export default function Home() {
       owner: registerOwner,
       status: "Pending",
       hash: registerHash.trim().toLowerCase(),
-      size: registerFile
-        ? `${(registerFile.size / 1024 / 1024).toFixed(2)} MB`
-        : "Not attached",
+      size: registerFile ? formatFileSize(registerFile.size) : "Not attached",
       registeredAt: timestamp,
       custody: [
         {
           id: crypto.randomUUID(),
           action: "Registered",
-          actor: "Current operator",
+          actor: operator,
           note: "Evidence fingerprint added to the registry",
           timestamp,
         },
@@ -327,6 +228,11 @@ export default function Home() {
   async function verifyEvidence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    if (!canEdit) {
+      setNotice("Auditors have read-only access to the registry.");
+      return;
+    }
+
     if (!selected) {
       setNotice("Select an evidence record first.");
       return;
@@ -338,10 +244,11 @@ export default function Home() {
     }
 
     setBusy(true);
+    setProgress(0);
     setNotice("Calculating SHA-256 fingerprint…");
 
     try {
-      const calculatedHash = await calculateSha256(verifyFile);
+      const calculatedHash = await calculateSha256(verifyFile, setProgress);
       const matches =
         calculatedHash.toLowerCase() === selected.hash.toLowerCase();
 
@@ -349,7 +256,7 @@ export default function Home() {
       const custodyEvent: CustodyEvent = {
         id: crypto.randomUUID(),
         action: matches ? "Verified" : "Flagged",
-        actor: "Current operator",
+        actor: operator,
         note: matches
           ? "SHA-256 matched the registered fingerprint"
           : `Hash mismatch: ${shortHash(calculatedHash)}`,
@@ -384,17 +291,23 @@ export default function Home() {
       setNotice("Unable to calculate the file fingerprint.");
     } finally {
       setBusy(false);
+      setProgress(0);
     }
   }
 
   function recordTransfer() {
     if (!selected) return;
 
+    if (!canEdit) {
+      setNotice("Auditors have read-only access to the registry.");
+      return;
+    }
+
     const timestamp = currentTime();
     const transfer: CustodyEvent = {
       id: crypto.randomUUID(),
       action: "Transferred",
-      actor: "Current operator",
+      actor: operator,
       note: "Moved to secure review vault",
       timestamp,
     };
@@ -423,25 +336,13 @@ export default function Home() {
   }
 
   function exportLedger() {
-    const payload = {
+    downloadJson("evichain-audit-ledger.json", {
       product: "EviChain",
       exportedAt: currentTime(),
       evidence,
       audit,
-    };
-
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
     });
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = "evichain-audit-ledger.json";
-    link.click();
-
-    URL.revokeObjectURL(url);
     setNotice("Audit ledger exported.");
   }
 
@@ -489,45 +390,38 @@ export default function Home() {
   }
 
   return (
-    <main className="evichain-shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark">E</span>
-          <div>
-            <strong>EviChain</strong>
-            <small>Evidence integrity network</small>
+    <>
+      <Breadcrumbs
+        items={[{ href: "/", label: "EviChain" }, { label: "Control center" }]}
+      />
+
+      <main className="evichain-shell">
+        <header className="topbar">
+          <div className="brand">
+            <span className="brand-mark">E</span>
+            <div>
+              <strong>Control center</strong>
+              <small>Evidence integrity network</small>
+            </div>
           </div>
-        </div>
 
-       <div className="topbar-right">
-  <a href="/case" className="portal-link">
-    Case intelligence ↗
-  </a>
+          <div className="topbar-right">
+            <Link href="/cases" className="portal-link">
+              Case intelligence ↗
+            </Link>
 
-  <a
-    href="/verify"
-    className="portal-link"
-    target="_blank"
-    rel="noreferrer"
-  >
-    Public verify ↗
-  </a>
-  <a href="/case" className="portal-link">
-  Case intelligence ↗
-</a>
+            <Link href="/verify" className="portal-link">
+              Public verify ↗
+            </Link>
 
-<a href="/verify" className="portal-link">
-  Verify portal ↗
-</a>
+            <span className="secure-status">
+              <span className="status-dot" />
+              System secure
+            </span>
 
-  <span className="secure-status">
-    <span className="status-dot" />
-    System secure
-  </span>
-
-  <span className="operator">CO</span>
-</div>
-      </header>
+            <span className="operator">{user?.initials ?? "CO"}</span>
+          </div>
+        </header>
 
       <section className="hero">
         <div>
@@ -824,10 +718,9 @@ export default function Home() {
                 value={registerOwner}
                 onChange={(event) => setRegisterOwner(event.target.value)}
               >
-                <option>Digital Forensics</option>
-                <option>Security Operations</option>
-                <option>Legal Review</option>
-                <option>External Examiner</option>
+                {EVIDENCE_OWNERS.map((owner) => (
+                  <option key={owner}>{owner}</option>
+                ))}
               </select>
             </label>
 
@@ -846,8 +739,21 @@ export default function Home() {
               <input type="file" onChange={handleRegisterFile} />
             </label>
 
-            <button className="button button-primary" type="submit">
-              Register record
+            {busy && (
+              <progress
+                className="hash-progress"
+                value={progress}
+                max={1}
+                aria-label="Fingerprinting progress"
+              />
+            )}
+
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={busy}
+            >
+              {busy ? "Fingerprinting…" : "Register record"}
             </button>
           </form>
         </div>
@@ -882,6 +788,15 @@ export default function Home() {
 
             <input type="file" onChange={handleVerifyFile} />
 
+            {busy && (
+              <progress
+                className="hash-progress"
+                value={progress}
+                max={1}
+                aria-label="Verification progress"
+              />
+            )}
+
             <button className="button button-primary" type="submit" disabled={busy}>
               {busy ? "Calculating…" : "Calculate and verify"}
             </button>
@@ -914,6 +829,7 @@ export default function Home() {
           </div>
         </div>
       )}
-    </main>
+      </main>
+    </>
   );
 }

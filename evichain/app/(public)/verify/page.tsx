@@ -1,43 +1,11 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useState } from "react";
 
-type Status = "Verified" | "Pending" | "Flagged";
-
-type CustodyEvent = {
-  id: string;
-  action: string;
-  actor: string;
-  note: string;
-  timestamp: string;
-};
-
-type Evidence = {
-  id: string;
-  name: string;
-  type: string;
-  owner: string;
-  status: Status;
-  hash: string;
-  size: string;
-  registeredAt: string;
-  custody: CustodyEvent[];
-};
-
-type AuditEvent = {
-  id: string;
-  action: string;
-  actor: string;
-  detail: string;
-  timestamp: string;
-};
-
-type StoredState = {
-  evidence?: Evidence[];
-  audit?: AuditEvent[];
-};
-
-const STORAGE_KEY = "evichain-prototype-v1";
+import { readEvidence } from "@/lib/storage";
+import { useHydrationEffect } from "@/hooks/use-hydration-effect";
+import { calculateSha256, formatDate, isSha256, shortHash } from "@/lib/utils";
+import type { Evidence } from "@/types/evidence";
 
 type LookupResult =
   | { state: "idle" }
@@ -46,65 +14,18 @@ type LookupResult =
   | { state: "no-match"; calculatedHash: string }
   | { state: "no-registry" };
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function shortHash(hash: string) {
-  return `${hash.slice(0, 14)}…${hash.slice(-10)}`;
-}
-
-async function calculateSha256(file: File) {
-  const buffer = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 export default function PublicVerifyPage() {
   const [manualHash, setManualHash] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<LookupResult>({ state: "idle" });
   const [registrySize, setRegistrySize] = useState<number | null>(null);
 
-  useEffect(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-
-    if (!saved) {
-      setRegistrySize(0);
-      return;
-    }
-
-    try {
-      const parsed = JSON.parse(saved) as StoredState;
-      setRegistrySize(parsed.evidence?.length ?? 0);
-    } catch {
-      setRegistrySize(0);
-    }
-  }
-
-  , []);
-
-  function loadRegistry(): Evidence[] {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-
-    if (!saved) return [];
-
-    try {
-      const parsed = JSON.parse(saved) as StoredState;
-      return parsed.evidence ?? [];
-    } catch {
-      return [];
-    }
-  }
+  useHydrationEffect(() => {
+    setRegistrySize(readEvidence().length);
+  });
 
   function lookupHash(hash: string) {
-    const registry = loadRegistry();
+    const registry = readEvidence();
 
     if (registry.length === 0) {
       setResult({ state: "no-registry" });
@@ -125,7 +46,7 @@ export default function PublicVerifyPage() {
   function handleManualCheck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!/^[a-fA-F0-9]{64}$/.test(manualHash.trim())) {
+    if (!isSha256(manualHash)) {
       setResult({ state: "no-match", calculatedHash: manualHash.trim() });
       return;
     }
@@ -149,30 +70,7 @@ export default function PublicVerifyPage() {
   }
 
   return (
-    <main className="public-shell">
-      <header className="public-topbar">
-  <div className="brand">
-    <span className="brand-mark">E</span>
-    <div>
-      <strong>EviChain</strong>
-      <small>Public verification portal</small>
-    </div>
-  </div>
-
-  <nav className="case-nav">
-    <a href="/">Dashboard</a>
-    <a href="/case">Case intelligence</a>
-
-    <span className="registry-count">
-      {registrySize === null
-        ? "Loading registry…"
-        : `${registrySize} record${
-            registrySize === 1 ? "" : "s"
-          } in local registry`}
-    </span>
-  </nav>
-</header>
-
+    <div className="public-shell">
       <section className="public-hero">
         <p className="eyebrow">INDEPENDENT VERIFICATION</p>
         <h1>Anyone can check evidence integrity here.</h1>
@@ -180,6 +78,12 @@ export default function PublicVerifyPage() {
           Paste a SHA-256 hash, or upload a file to calculate its fingerprint
           in your browser. Nothing is uploaded to a server — the check
           happens locally against the EviChain registry.
+        </p>
+
+        <p className="registry-count">
+          {registrySize === null
+            ? "Loading registry…"
+            : `${registrySize} record${registrySize === 1 ? "" : "s"} in this browser's registry`}
         </p>
       </section>
 
@@ -288,9 +192,6 @@ export default function PublicVerifyPage() {
         )}
       </section>
 
-      <footer className="public-footer">
-        <span>EviChain public verification · Runs entirely in your browser</span>
-      </footer>
-    </main>
+    </div>
   );
 }
